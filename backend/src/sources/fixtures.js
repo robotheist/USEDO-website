@@ -36,16 +36,14 @@ export function createFixtureSource({ drive = load("drive.json"), sheets = load(
       return structuredClone(sheet(spreadsheetId, name));
     },
 
-    async updateValue(spreadsheetId, name, a1, value) {
-      const values = sheet(spreadsheetId, name);
-      const { row, col } = cellRef(a1);
-      while (values.length <= row) values.push([]);
-      while (values[row].length <= col) values[row].push("");
-      values[row][col] = value;
-    },
-
     async updateValues(spreadsheetId, name, cells) {
-      for (const { a1, value } of cells) await this.updateValue(spreadsheetId, name, a1, value);
+      const values = sheet(spreadsheetId, name);
+      for (const { a1, value } of cells) {
+        const { row, col } = cellRef(a1);
+        while (values.length <= row) values.push([]);
+        while (values[row].length <= col) values[row].push("");
+        values[row][col] = value;
+      }
     },
 
     async appendRow(spreadsheetId, name, row) {

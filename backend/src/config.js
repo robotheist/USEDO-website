@@ -18,6 +18,11 @@ const hasGoogleCreds = Boolean(
   env.GOOGLE_APPLICATION_CREDENTIALS || env.GOOGLE_SERVICE_ACCOUNT_JSON || env.K_SERVICE || existsSync(adcFile),
 );
 
+// «Звіт по документах» (report + «Відповідальні» tabs) and
+// «Періоди оновлення документів КШЕ» (periods + deadlines tabs).
+const REPORT_SPREADSHEET_ID = env.REPORT_SPREADSHEET_ID || "15j921px4mPbQ0uVL1_bbc4HyBvSd2qnWwSo3hwcye18";
+const PERIODS_SPREADSHEET_ID = env.PERIODS_SPREADSHEET_ID || "1my11xA8bGr8ckBxJ6zRrHt55bAfARtjU1ibsv-8aGgI";
+
 export const config = {
   port: Number(env.PORT || 3000),
 
@@ -49,7 +54,7 @@ export const config = {
 
   // «Звіт по документах» — source of truth for each document's relevance status.
   report: {
-    spreadsheetId: env.REPORT_SPREADSHEET_ID || "15j921px4mPbQ0uVL1_bbc4HyBvSd2qnWwSo3hwcye18",
+    spreadsheetId: REPORT_SPREADSHEET_ID,
     sheet: env.REPORT_SHEET || "Sheet1",
     columns: {
       name: "Назва документу",
@@ -71,14 +76,14 @@ export const config = {
 
   // Tab with the list of people who can be responsible (one name per row).
   people: {
-    spreadsheetId: env.REPORT_SPREADSHEET_ID || "15j921px4mPbQ0uVL1_bbc4HyBvSd2qnWwSo3hwcye18",
+    spreadsheetId: REPORT_SPREADSHEET_ID,
     sheet: env.PEOPLE_SHEET || "Відповідальні",
     columns: { name: "Відповідальний" },
   },
 
   // «Періоди оновлення документів КШЕ»
   periods: {
-    spreadsheetId: env.PERIODS_SPREADSHEET_ID || "1my11xA8bGr8ckBxJ6zRrHt55bAfARtjU1ibsv-8aGgI",
+    spreadsheetId: PERIODS_SPREADSHEET_ID,
     sheet: env.PERIODS_SHEET || "Періоди оновлення",
     columns: {
       name: "Назва документу",
@@ -88,7 +93,7 @@ export const config = {
     },
   },
   deadlines: {
-    spreadsheetId: env.PERIODS_SPREADSHEET_ID || "1my11xA8bGr8ckBxJ6zRrHt55bAfARtjU1ibsv-8aGgI",
+    spreadsheetId: PERIODS_SPREADSHEET_ID,
     sheet: env.DEADLINES_SHEET || "Регулярні — строки",
     columns: {
       name: "Назва документу",

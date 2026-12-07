@@ -392,7 +392,7 @@ tbody tr:hover { background: color-mix(in oklab, var(--base-200) 40%, transparen
   background: var(--base-100); color: var(--ink); font: 13px/18px var(--font-body);
 }
 
-/* Group subheadings in a block's table: a Drive folder of documents (same look as the public site's .file-group-head) */
+/* Group subheadings in a block's table: one row per Drive folder that groups documents */
 .group-row td { padding: 14px 16px 6px calc(16px + var(--depth, 0) * 24px); background: transparent; }
 tbody tr.group-row:hover { background: transparent; }
 .group-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }

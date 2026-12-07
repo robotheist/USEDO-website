@@ -2,23 +2,23 @@
 // Pure function of its inputs — no I/O — so it is easy to test.
 
 import {
-  buildMatcher, cleanPeriod, folderIdFromCell, folderUrl, normalizeName, parseDueDate, parseFolderName, readTable, statusFromLabel, UPDATE_TYPES,
+  buildMatcher, cleanPeriod, folderIdFromCell, folderUrl, normalizeName, parseDueDate, parseFolderName, readTable, squash, statusFromLabel, UPDATE_TYPES,
 } from "./parse.js";
 
 // Names from the «Відповідальні» tab, in sheet order, without blanks/duplicates.
-export function readPeople(values, cfg) {
+function readPeople(values, cfg) {
   const seen = new Set();
   return readTable(values, cfg.people.columns).rows
-    .map((r) => r.get("name").replace(/\s+/g, " ").trim())
+    .map((r) => squash(r.get("name")))
     .filter((n) => n && !seen.has(normalizeName(n)) && seen.add(normalizeName(n)));
 }
 
 // Owner of a report row: the «Відповідальний» column; if the sheet doesn't
 // have it yet, the old free-text column. The note is the free-text column,
 // dropped when it only repeats the owner's name.
-export function ownerOf(row, idx) {
-  const note = row.get("ownerNote").replace(/\s+/g, " ").trim();
-  const owner = idx.owner >= 0 ? row.get("owner").replace(/\s+/g, " ").trim() : note;
+function ownerOf(row, idx) {
+  const note = squash(row.get("ownerNote"));
+  const owner = idx.owner >= 0 ? squash(row.get("owner")) : note;
   const ownerNote = idx.owner >= 0 && note && normalizeName(note) !== normalizeName(owner) ? note : null;
   return { owner: owner || null, ownerNote, note: note || null };
 }
@@ -74,7 +74,7 @@ export function assignReportRows(table, docs) {
 //   "Назва [Тип]"                → document (its subfolders are content)
 //   no [Тип] + has subfolders    → group
 //   no [Тип] + no subfolders     → document without a type
-export function classify(nodes, path = [], out = { documents: [], groups: [] }) {
+function classify(nodes, path = [], out = { documents: [], groups: [] }) {
   for (const node of nodes) {
     const parsed = parseFolderName(node.name);
     if (!parsed.typeLabel && node.children?.length) {
@@ -164,7 +164,7 @@ export function buildModel(raw, cfg, today = new Date()) {
       // --- relevance (from «Звіт по документах») ---
       const rep = matcher.get(folder.id);
       if (rep) usedReportRows.add(rep.row.rowNumber);
-      const reportName = rep ? rep.row.get("name").replace(/\s+/g, " ").trim() : null;
+      const reportName = rep ? squash(rep.row.get("name")) : null;
       const rawStatus = rep ? rep.row.get("status") : "";
       const status = statusFromLabel(rawStatus);
       if (rep && rawStatus && !status) warnings.push({ code: "unknown_status", documentId: folder.id, message: `Unrecognised status "${rawStatus}" for "${parsed.name}"` });
@@ -199,10 +199,10 @@ export function buildModel(raw, cfg, today = new Date()) {
       const dl = periodic ? lookup(matchDeadline, [reportName, parsed.name]) : null;
       let nextUpdate = null;
       if (dl) {
-        const label = dl.row.get("next").replace(/\s+/g, " ").trim() || null;
+        const label = squash(dl.row.get("next")) || null;
         const due = parseDueDate(label);
         const daysLeft = due ? Math.round((Date.parse(due + "T00:00:00Z") - todayUtc) / DAY) : null;
-        nextUpdate = { label, due, daysLeft, overdue: daysLeft !== null && daysLeft < 0, cycle: dl.row.get("cycle").replace(/\s+/g, " ").trim() || null };
+        nextUpdate = { label, due, daysLeft, overdue: daysLeft !== null && daysLeft < 0, cycle: squash(dl.row.get("cycle")) || null };
       }
 
       return {
@@ -220,7 +220,7 @@ export function buildModel(raw, cfg, today = new Date()) {
           periodic,
           period,
           label: periodic ? `periodic: ${period || "?"}` : "non-periodic",
-          trigger: per ? per.row.get("trigger").replace(/\s+/g, " ").trim() || null : null,
+          trigger: per ? squash(per.row.get("trigger")) || null : null,
         },
         relevance: {
           upToDate: statusKey === "up_to_date",

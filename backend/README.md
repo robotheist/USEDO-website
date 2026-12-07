@@ -35,9 +35,12 @@ npm run start:internal   # http://127.0.0.1:3000 — the tracker: API + UI from 
 npm test
 npm run link-folders     # report on the «Папка» links (read-only); add -- --write to fill them
 npm run snapshot-fixtures  # refresh fixtures/ from live data (then fix tests that depend on them)
+npm run snapshot-fixtures -- --public  # the same for the public site's fixtures/public-drive.json
 ```
 
 With no Google credentials it runs on `fixtures/` (a snapshot of the real data from 07.12.2026; writes stay in memory).
+
+The tracker UI has no offline copy: it always loads `/api/snapshot`, and if the backend can't be reached it shows an error with a «Спробувати ще раз» link.
 
 ## Live data (no key files)
 

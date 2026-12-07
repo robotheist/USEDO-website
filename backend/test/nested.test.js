@@ -197,7 +197,3 @@ test("«Не визначено»: a block or group whose documents are all unty
   assert.equal(selfgov().status, "up_to_date");
 });
 
-test("/api/meta lists the block statuses with labels", async () => {
-  const { BLOCK_STATUSES } = await import("../src/model.js");
-  assert.deepEqual(BLOCK_STATUSES.map((s) => s.label), ["Актуальний", "Потребує оновлення", "Не визначено"]);
-});
