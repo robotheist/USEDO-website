@@ -35,24 +35,30 @@ afterEach(() => new Promise((r) => { server.closeAllConnections?.(); server.clos
 test("1–3. nine blocks from Drive, each with a status; documents carry relevance + periodicity", async () => {
   const snap = await (await api("/api/snapshot")).json();
   assert.equal(snap.sections.length, 9);
-  assert.deepEqual(snap.sections.map((s) => s.slug), ["admission", "finance", "education", "operations", "policies", "hr", "upbringing", "science", "selfgov"]);
-  for (const s of snap.sections) assert.ok(["up_to_date", "needs_renewal"].includes(s.status));
-  assert.equal(snap.sections.flatMap((s) => s.documents).length, 57);
-  assert.deepEqual(snap.warnings, []);
+  // Blocks in Drive's name order; slugs are keyed by folder ID, so renamed blocks keep theirs.
+  assert.deepEqual(snap.sections.map((s) => s.slug), ["upbringing", "admission", "policies", "hr", "science", "education", "selfgov", "finance", "operations"]);
+  assert.equal(snap.sections.find((s) => s.slug === "policies").name, "Загальна інформація");
+  for (const s of snap.sections) assert.ok(["up_to_date", "needs_renewal", "undetermined"].includes(s.status));
+  assert.equal(snap.sections.flatMap((s) => s.documents).length, 77); // nested documents included
+  assert.ok(!snap.warnings.some((w) => w.code === "unknown_status")); // an empty status is not "unknown"
 
   const finance = snap.sections.find((s) => s.slug === "finance");
   assert.equal(finance.status, "needs_renewal");
   const budget = finance.documents.find((d) => d.id === BUDGET);
   assert.equal(budget.name, "Бюджет закладу освіти");
-  assert.deepEqual(budget.relevance, { upToDate: false, status: "outdated", statusLabel: "Застарілий", owner: "Берзеніна", ownerNote: null, note: "Берзеніна", action: null, reportRow: 41 });
+  const { action, ...relevance } = budget.relevance;
+  assert.ok(action);
+  assert.deepEqual(relevance, { upToDate: false, status: "outdated", statusLabel: "Застарілий", owner: "Берзеніна", ownerNote: null, note: "Берзеніна", reportRow: 41, reportName: "Бюджет закладу освіти", matchedBy: "folder" });
+  assert.equal(budget.group, null);
+  assert.equal(budget.tracked, true);
   assert.equal(budget.periodicity.periodic, true);
   assert.equal(budget.periodicity.label, "periodic: Щороку");
   assert.deepEqual(budget.nextUpdate, { label: "Січень 2027", due: "2027-01-31", daysLeft: 76, overdue: false, cycle: "Щороку" });
 
-  const homepage = snap.sections.flatMap((s) => s.documents).find((d) => d.name.startsWith("Головна сторінка"));
-  assert.equal(homepage.relevance.upToDate, true);
-  assert.equal(homepage.periodicity.label, "non-periodic");
-  assert.equal(homepage.nextUpdate, null);
+  const languages = snap.sections.flatMap((s) => s.documents).find((d) => d.name === "Мова (мови) освітнього процесу");
+  assert.equal(languages.relevance.upToDate, true);
+  assert.equal(languages.periodicity.label, "non-periodic");
+  assert.equal(languages.nextUpdate, null);
 });
 
 test("4. every document links to its own Drive folder", async () => {
@@ -144,12 +150,14 @@ test("6c. a block flips to up_to_date once all its documents are", async () => {
   assert.equal(last.section.counts.needsRenewal, 0);
 });
 
-test("6d. [Не застосовується] documents don't block a section", async () => {
-  const ops = (await (await api("/api/sections/operations")).json()).section;
-  const na = ops.documents.filter((d) => d.notApplicable);
-  assert.equal(na.length, 1);
+test("6d. [Не застосовується] and untracked documents don't block a section", async () => {
+  source._drive.folders[HR].push({ id: "NA", name: "Юридична примітка [Не застосовується]" });
+  await store.refresh();
+  const hr = (await (await api("/api/sections/hr")).json()).section;
+  assert.equal(hr.documents.filter((d) => d.notApplicable).length, 1);
+  assert.equal(hr.counts.untracked, 4); // folders without [Тип] and without a row
   let last;
-  for (const d of ops.documents.filter((d) => !d.notApplicable)) {
+  for (const d of hr.documents.filter((d) => !d.notApplicable && d.tracked)) {
     last = await (await api(`/api/documents/${d.id}/status`, { method: "PATCH", body: { status: "up_to_date" } })).json();
   }
   assert.equal(last.section.status, "up_to_date");
@@ -189,9 +197,9 @@ test("owner: snapshot has the people list, owner from «Відповідальн
   const budget = docs.find((d) => d.id === BUDGET).relevance;
   assert.equal(budget.owner, "Берзеніна");
   assert.equal(budget.ownerNote, null); // note "Берзеніна" just repeats the name
-  const homepage = docs.find((d) => d.name.startsWith("Головна сторінка")).relevance;
-  assert.equal(homepage.owner, null);
-  assert.deepEqual(snap.warnings, []);
+  const honors = docs.find((d) => d.name === "Політика Програми Honors").relevance;
+  assert.equal(honors.owner, null);
+  assert.ok(!snap.warnings.some((w) => w.code === "owner_not_in_list"));
 });
 
 test("owner: PATCH writes the canonical name into column «Відповідальний» of the right row; '' clears it", async () => {
@@ -253,7 +261,8 @@ test("owner: older sheet without «Відповідальний» → note used 
   const access = s.findDocument(snap, ACCESS).relevance;
   assert.equal(access.owner, "Висновок + інформація від Яковенко");
   assert.equal(access.ownerNote, null);
-  assert.deepEqual(snap.warnings.map((w) => w.code), ["owner_column_missing"]);
+  assert.equal(snap.warnings[0].code, "owner_column_missing");
+  assert.ok(!snap.warnings.some((w) => w.code === "report_folder_link_invalid")); // «Папка» found after the shift
   await assert.rejects(s.setOwner(BUDGET, ""), (e) => e.status === 500 && /Відповідальний/.test(e.message));
 });
 

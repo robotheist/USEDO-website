@@ -3,9 +3,11 @@ import { fileURLToPath } from "node:url";
 import { timingSafeEqual } from "node:crypto";
 import { STATUSES, UPDATE_TYPES } from "./parse.js";
 import { HttpError } from "./store.js";
+import { BLOCK_STATUSES } from "./model.js";
 
-const FRONTEND_ROOT = fileURLToPath(new URL("../../", import.meta.url));
-// Only these files are served from the repo root — never backend/, keys, .git, etc.
+// The tracker UI lives in internal/ (the repo root holds the experimental public site).
+const FRONTEND_ROOT = fileURLToPath(new URL("../../internal/", import.meta.url));
+// Only these files are served — never backend/, keys, .git, etc.
 const FRONTEND_FILES = ["index.html", "app.js", "data.js", "styles.css", "kse-logo.svg"];
 
 const summary = ({ documents, ...section }) => section;
@@ -52,7 +54,7 @@ export function createApp(store, cfg) {
 
   // Vocabularies, so the frontend never hard-codes sheet labels.
   app.get("/api/meta", (req, res) => {
-    res.json({ statuses: STATUSES, updateTypes: Object.values(UPDATE_TYPES), blockStatuses: ["up_to_date", "needs_renewal"] });
+    res.json({ statuses: STATUSES, updateTypes: Object.values(UPDATE_TYPES), blockStatuses: BLOCK_STATUSES });
   });
 
   // Everything in one call: blocks with their documents.
@@ -131,8 +133,11 @@ export function createApp(store, cfg) {
   app.use("/api", (req, res) => res.status(404).json({ error: "Not found" }));
 
   if (cfg.serveFrontend) {
-    app.get("/", (req, res) => res.sendFile("index.html", { root: FRONTEND_ROOT }));
-    for (const f of FRONTEND_FILES) app.get(`/${f}`, (req, res) => res.sendFile(f, { root: FRONTEND_ROOT }));
+    // no-cache: the public site may have run on the same port, and the browser
+    // must not reuse its app.js / styles.css.
+    const send = (f) => (req, res) => res.set("Cache-Control", "no-cache").sendFile(f, { root: FRONTEND_ROOT });
+    app.get("/", send("index.html"));
+    for (const f of FRONTEND_FILES) app.get(`/${f}`, send(f));
   }
 
   // eslint-disable-next-line no-unused-vars

@@ -184,7 +184,10 @@ export function readTable(values, columns) {
     rowNumber: i + 2, // 1-based, after the header row
     get: (key) => (idx[key] >= 0 ? String(cells[idx[key]] ?? "").trim() : ""),
   })).filter((r) => r.get("name"));
-  return { idx, rows, width: header.length };
+  // width = the widest row, not just the header: a column may hold data
+  // without a header, and nothing must be written over it.
+  const width = Math.max(header.length, ...body.map((r) => r.length));
+  return { idx, rows, width };
 }
 
 // 0-based column index → A1 column letters.
@@ -195,3 +198,17 @@ export function columnLetter(i) {
 }
 
 export const quoteSheet = (name) => `'${String(name).replace(/'/g, "''")}'`;
+
+// ---------- Drive folder links («Папка» column) ----------
+
+export const folderUrl = (id) => `https://drive.google.com/drive/folders/${id}`;
+
+// "https://drive.google.com/drive/folders/<id>?usp=…", "…/open?id=<id>" or a
+// bare ID → the folder ID; anything else → null.
+export function folderIdFromCell(text) {
+  const t = String(text ?? "").trim();
+  if (!t) return null;
+  const m = /\/folders\/([\w-]{10,})/.exec(t) || /[?&]id=([\w-]{10,})/.exec(t);
+  if (m) return m[1];
+  return /^[\w-]{20,}$/.test(t) ? t : null;
+}

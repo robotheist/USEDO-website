@@ -7,6 +7,8 @@
 import { google } from "googleapis";
 import { quoteSheet } from "../parse.js";
 
+const IDS_PER_QUERY = 40; // keeps the `q` string well under Drive's length limit
+
 export function createGoogleSource() {
   const scopes = [
     "https://www.googleapis.com/auth/drive.readonly",
@@ -21,23 +23,31 @@ export function createGoogleSource() {
   return {
     name: "google",
 
-    async listChildFolders(parentId) {
+    // Subfolders of several folders at once: [{ id, name, parentId }].
+    async listFolders(parentIds) {
       const out = [];
-      let pageToken;
-      do {
-        const { data } = await drive.files.list({
-          q: `'${parentId}' in parents and mimeType = 'application/vnd.google-apps.folder' and trashed = false`,
-          fields: "nextPageToken, files(id, name)",
-          orderBy: "name",
-          pageSize: 1000,
-          pageToken,
-          supportsAllDrives: true,
-          includeItemsFromAllDrives: true,
-          corpora: "allDrives",
-        });
-        out.push(...(data.files || []).map((f) => ({ id: f.id, name: f.name })));
-        pageToken = data.nextPageToken;
-      } while (pageToken);
+      for (let i = 0; i < parentIds.length; i += IDS_PER_QUERY) {
+        const chunk = parentIds.slice(i, i + IDS_PER_QUERY);
+        const wanted = new Set(chunk);
+        const parents = chunk.map((id) => `'${id.replace(/['\\]/g, "\\$&")}' in parents`).join(" or ");
+        let pageToken;
+        do {
+          const { data } = await drive.files.list({
+            q: `(${parents}) and mimeType = 'application/vnd.google-apps.folder' and trashed = false`,
+            fields: "nextPageToken, files(id, name, parents)",
+            pageSize: 1000,
+            pageToken,
+            supportsAllDrives: true,
+            includeItemsFromAllDrives: true,
+            corpora: "allDrives",
+          });
+          for (const f of data.files || []) {
+            const parentId = (f.parents || []).find((p) => wanted.has(p));
+            if (parentId) out.push({ id: f.id, name: f.name, parentId });
+          }
+          pageToken = data.nextPageToken;
+        } while (pageToken);
+      }
       return out;
     },
 
@@ -57,6 +67,18 @@ export function createGoogleSource() {
         range: `${quoteSheet(sheet)}!${a1}`,
         valueInputOption: "RAW",
         requestBody: { values: [[value]] },
+      });
+    },
+
+    // Several cells in one request: [{ a1, value }].
+    async updateValues(spreadsheetId, sheet, cells) {
+      if (!cells.length) return;
+      await sheets.spreadsheets.values.batchUpdate({
+        spreadsheetId,
+        requestBody: {
+          valueInputOption: "RAW",
+          data: cells.map(({ a1, value }) => ({ range: `${quoteSheet(sheet)}!${a1}`, values: [[value]] })),
+        },
       });
     },
 

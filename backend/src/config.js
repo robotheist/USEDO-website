@@ -35,11 +35,17 @@ export const config = {
   corsOrigins: (env.CORS_ORIGINS || "http://127.0.0.1:5180,http://localhost:5180")
     .split(",").map((s) => s.trim()).filter(Boolean),
 
-  // Serve the static frontend (index.html, app.js, …) from the repo root.
+  // Serve the tracker frontend (internal/index.html, app.js, …).
   serveFrontend: env.SERVE_FRONTEND !== "0",
 
-  // «Документи» — its direct subfolders are the blocks, their subfolders are the documents.
+  // «Документи» — its direct subfolders are the blocks. Inside a block:
+  //   "Назва [Тип]"                       → a document; what's inside it is its content;
+  //   no [Тип], has subfolders            → a group of documents (at any depth);
+  //   no [Тип], no subfolders             → a document that has no type yet.
   documentsFolderId: env.DOCUMENTS_FOLDER_ID || "1awFZGigqGekfTfcXr-9xR_Akbq0k9wCj",
+
+  // How many folder levels below «Документи» are read (blocks are level 1).
+  maxFolderDepth: Number(env.MAX_FOLDER_DEPTH || 8),
 
   // «Звіт по документах» — source of truth for each document's relevance status.
   report: {
@@ -55,6 +61,11 @@ export const config = {
       // is used as the owner when that column is missing.
       ownerNote: "У кого знайти оновлений",
       action: "Рекомендована дія",
+      // Link to the document's Drive folder (or just its ID). A row is matched
+      // to a folder by this link first and by name only while it is empty, so
+      // renaming a folder or a row doesn't break the match. The backend fills
+      // it in whenever it writes to a row that was matched by name.
+      folder: "Папка",
     },
   },
 
@@ -88,17 +99,18 @@ export const config = {
     },
   },
 
-  // Optional stable slugs for the blocks (the frontend uses these in URLs).
-  // Unknown/new blocks fall back to their Drive folder ID.
+  // Stable slugs for the blocks (the frontend uses them in URLs), keyed by the
+  // block folder ID so renaming a block in Drive keeps its slug. Unknown/new
+  // blocks fall back to their folder ID.
   sectionSlugs: {
-    "Вступна кампанія": "admission",
-    "Фінансові питання": "finance",
-    "Освітній процес": "education",
-    "Операційні питання": "operations",
-    "Загальні політики": "policies",
-    "Кадрові питання": "hr",
-    "Виховні процеси": "upbringing",
-    "Наука та аспірантура": "science",
-    "Студентське самоврядування": "selfgov",
+    "1tl_bX0FQ1G-l9n4ARQ079k2cCeoOWrQ9": "admission", // Вступна кампанія
+    "1UNHcdzfJ4f6I66pjfvTnkgoH1pA-Sox5": "finance", // Фінансові питання
+    "1zy_94kC2rZUt9oBdIRESCAd3hEgnmAjJ": "education", // Освітній процес
+    "1H5Rdpqg0ne1IUDqUeywSoLUlq265QM1o": "operations", // Якість освіти (was «Операційні питання»)
+    "1qN39e3veADPYPg3-DvLjprhvoudPL6vU": "policies", // Загальна інформація (was «Загальні політики»)
+    "1SfCjiNsXV_vNvt5swK_iXDGJsgiPWqUh": "hr", // Кадрові питання
+    "1ki5xIVDrzS8FUBgYRPzPg1KE9TUVOf0x": "upbringing", // Виховні процеси
+    "1poHFf2abS5BzReTU5baHTk6kNGsi7ozD": "science", // Наука та аспірантура
+    "1s7jEq5uqQUsscExWf6yJwXNQDBDefVun": "selfgov", // Студентське самоврядування
   },
 };

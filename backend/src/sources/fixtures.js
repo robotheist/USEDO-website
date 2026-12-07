@@ -28,8 +28,8 @@ export function createFixtureSource({ drive = load("drive.json"), sheets = load(
   return {
     name: "fixtures",
 
-    async listChildFolders(parentId) {
-      return structuredClone(drive.folders[parentId] || []);
+    async listFolders(parentIds) {
+      return parentIds.flatMap((parentId) => (drive.folders[parentId] || []).map((f) => ({ id: f.id, name: f.name, parentId })));
     },
 
     async getValues(spreadsheetId, name) {
@@ -42,6 +42,10 @@ export function createFixtureSource({ drive = load("drive.json"), sheets = load(
       while (values.length <= row) values.push([]);
       while (values[row].length <= col) values[row].push("");
       values[row][col] = value;
+    },
+
+    async updateValues(spreadsheetId, name, cells) {
+      for (const { a1, value } of cells) await this.updateValue(spreadsheetId, name, a1, value);
     },
 
     async appendRow(spreadsheetId, name, row) {
