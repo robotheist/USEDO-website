@@ -192,6 +192,7 @@ kbd {
 .t-S { --c: var(--secondary); }
 .t-M { --c: var(--accent); }
 .t-N { --c: var(--ink-60); }
+.t-U { --c: var(--ink-50); border: 1px dashed color-mix(in oklab, var(--ink-50) 45%, transparent); }
 .s-ok { --c: var(--success); }
 .s-stale { --c: var(--warning); }
 .s-broken { --c: var(--error); }
@@ -395,9 +396,14 @@ tbody tr:hover { background: color-mix(in oklab, var(--base-200) 40%, transparen
 .group-row td { padding: 14px 16px 6px calc(16px + var(--depth, 0) * 24px); background: transparent; }
 tbody tr.group-row:hover { background: transparent; }
 .group-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-.group-name { display: inline-flex; align-items: center; gap: 8px; font: 600 15px/22px var(--font-display); color: inherit; }
-.group-name .i { width: 18px; height: 18px; color: #0b3aa6; }
-[data-theme="dark"] .group-name .i { color: var(--primary); }
+.group-name { display: inline-flex; align-items: center; gap: 8px; font: 600 15px/22px var(--font-display); color: inherit; background: none; border: 0; padding: 2px 4px 2px 0; cursor: pointer; text-align: left; }
+.group-name .chev { width: 14px; height: 14px; color: var(--ink-60); transition: transform .15s; }
+.group-row.collapsed .group-name .chev { transform: rotate(-90deg); }
+.group-drive { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; font-size: 13px; color: var(--ink-60); }
+.group-drive .i { width: 14px; height: 14px; }
+.group-drive:hover { color: var(--primary); }
+.group-name .i:not(.chev) { width: 18px; height: 18px; color: #0b3aa6; }
+[data-theme="dark"] .group-name .i:not(.chev) { color: var(--primary); }
 .group-name .muted { font: 500 13px var(--font-body); }
 .group-name:hover { color: #0b3aa6; }
 [data-theme="dark"] .group-name:hover { color: var(--primary); }

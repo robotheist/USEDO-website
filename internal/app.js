@@ -15,8 +15,10 @@
     S: { name: "Стихійний", plural: "Стихійні", color: "var(--secondary)" },
     M: { name: "Змішаний", plural: "Змішані", color: "var(--accent)" },
     N: { name: "Не застосовується", plural: "Не застосовується", color: "var(--ink-50)" },
+    // The Drive folder has no [Тип] (and «Періоди оновлення» doesn't give one).
+    U: { name: "Без типу", plural: "Без типу", color: "var(--ink-10)" },
   };
-  const TYPE_ORDER = ["R", "S", "M", "N"];
+  const TYPE_ORDER = ["R", "S", "M", "N", "U"];
   const STATUS = {
     ok: "Оновлений",
     stale: "Застарілий",
@@ -97,6 +99,7 @@
     `<a class="doc-link ${cls}" href="${esc(d.url)}" target="_blank" rel="noopener" title="${esc(d.title)}">${esc(d.title)}</a>`;
   // "Періодичний: Щороку" / "Неперіодичний"
   const periodLabel = (d) => {
+    if (d.type === "U") return "Додайте [Тип] у назву папки";
     const periodic = d.periodic ?? (d.type === "R" || d.type === "M");
     return periodic ? `Періодичний: ${esc(d.period || d.cycle || "період не вказано")}` : "Неперіодичний";
   };
@@ -157,6 +160,8 @@
 
   // ---------- Сайдбар ----------
   const collapsed = new Set();
+  // Folded document groups on section pages (by Drive folder ID), kept across visits.
+  const collapsedGroups = new Set((() => { try { return JSON.parse(localStorage.getItem("kse-collapsed-groups") || "[]"); } catch (e) { return []; } })());
   function renderNav(route) {
     const urgent = urgentDocs().length;
     const item = (href, ic, label, count, active, alert) => `
@@ -308,17 +313,21 @@
     // Documents that sit directly in the block first, then each group (a Drive
     // folder of documents) under its own heading; nested groups are indented.
     // A group is shown only if some of its documents pass the filters.
+    // Clicking a group's name folds it; while searching, groups stay open so
+    // matches are never hidden.
     const groupRows = (groups, depth) => groups.map((g) => {
       const inGroup = shown.filter((d) => d.groupId === g.id);
       const nested = groupRows(g.groups || [], depth + 1);
       if (!inGroup.length && !nested) return "";
       const total = shown.filter((d) => g.documentIds.includes(d.id)).length;
-      return `<tr class="group-row"><td colspan="6" style="--depth:${depth}">
+      const open = q || !collapsedGroups.has(g.id);
+      return `<tr class="group-row${open ? "" : " collapsed"}"><td colspan="6" style="--depth:${depth}">
           <div class="group-head">
-            <a class="group-name" href="${esc(g.url)}" target="_blank" rel="noopener" title="Папка групи в Drive">${icon("folder")}${esc(g.name)}<span class="muted">${total}</span></a>
+            <button type="button" class="group-name" data-action="toggle-docgroup" data-id="${esc(g.id)}" aria-expanded="${open}" title="${open ? "Згорнути" : "Розгорнути"} групу">${icon("chevron", "i chev")}${icon("folder")}${esc(g.name)}<span class="muted">${total}</span></button>
             ${blockBadge(g)}
+            <a class="group-drive" href="${esc(g.url)}" target="_blank" rel="noopener" title="Папка групи в Drive">${icon("drive")}Drive</a>
           </div>
-        </td></tr>${inGroup.map(docRow).join("")}${nested}`;
+        </td></tr>${open ? inGroup.map(docRow).join("") + nested : ""}`;
     }).join("");
     const rows = id === "all"
       ? shown.map(docRow).join("")
@@ -463,6 +472,11 @@
       const k = el.dataset.key;
       collapsed.has(k) ? collapsed.delete(k) : collapsed.add(k);
       el.closest(".nav-group").classList.toggle("collapsed");
+    } else if (a === "toggle-docgroup") {
+      const k = el.dataset.id;
+      collapsedGroups.has(k) ? collapsedGroups.delete(k) : collapsedGroups.add(k);
+      try { localStorage.setItem("kse-collapsed-groups", JSON.stringify([...collapsedGroups])); } catch (err) {}
+      render();
     } else if (a === "filter-type") {
       filters.type = el.dataset.type;
       render();
@@ -563,7 +577,7 @@
     const documents = snap.sections.flatMap((s) => s.documents.map((d) => ({
       id: d.id,
       section: s.slug,
-      type: d.updateType?.code || "S",
+      type: d.updateType?.code || "U",
       title: d.name,
       url: d.url,
       groupId: d.group?.id || null,
