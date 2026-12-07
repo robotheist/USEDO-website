@@ -2,6 +2,8 @@
 // (needs Google credentials, see README → "Live data"). Only the columns the
 // backend reads are kept; the others are blanked so column positions stay real.
 //   npm run snapshot-fixtures
+//   npm run snapshot-fixtures -- --public   — instead refreshes fixtures/public-drive.json
+//                                              (folders and files, for the public site)
 // Tests depend on the fixtures, so run `npm test` afterwards and update them.
 
 import { writeFileSync } from "node:fs";
@@ -10,10 +12,33 @@ import { config } from "../src/config.js";
 import { readTable } from "../src/parse.js";
 import { createGoogleSource } from "../src/sources/google.js";
 
-const s = createGoogleSource();
 const today = new Date().toISOString().slice(0, 10);
 const out = (name) => fileURLToPath(new URL(`../fixtures/${name}`, import.meta.url));
 const j = JSON.stringify;
+
+if (process.argv.includes("--public")) {
+  // Same levels the public site reads (public/tree.js): sections → items → … → files.
+  const { createDriveSource } = await import("../src/public/sources.js");
+  const { FOLDER } = await import("../src/public/tree.js");
+  const src = await createDriveSource();
+  const tree = {};
+  let level = [config.documentsFolderId];
+  for (let d = 0; d < 4 && level.length; d++) {
+    const items = await src.listChildren(level);
+    for (const f of items) {
+      if (d === 0 && f.mimeType !== FOLDER) continue;
+      // mimeType is left out for folders: the fixture source assumes a folder.
+      (tree[f.parentId] ||= []).push({ id: f.id, name: f.name, ...(f.mimeType === FOLDER ? {} : { mimeType: f.mimeType }) });
+    }
+    level = items.filter((f) => f.mimeType === FOLDER).map((f) => f.id);
+  }
+  writeFileSync(out("public-drive.json"), `${JSON.stringify(tree, null, 1)}
+`);
+  console.log(`public-drive.json updated: ${Object.values(tree).flat().length} items`);
+  process.exit(0);
+}
+
+const s = createGoogleSource();
 
 const folders = {};
 let level = [config.documentsFolderId];

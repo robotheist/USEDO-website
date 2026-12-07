@@ -5,49 +5,24 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { FOLDER } from "./tree.js";
 
-const IDS_PER_QUERY = 40; // keeps the `q` string well under Drive's length limit
-
 export async function createDriveSource() {
   const { google } = await import("googleapis");
-  const scopes = ["https://www.googleapis.com/auth/drive.readonly"];
-  const auth = process.env.GOOGLE_SERVICE_ACCOUNT_JSON
-    ? new google.auth.GoogleAuth({ credentials: JSON.parse(process.env.GOOGLE_SERVICE_ACCOUNT_JSON), scopes })
-    : new google.auth.GoogleAuth({ scopes });
-  const drive = google.drive({ version: "v3", auth });
+  const { googleAuth, listByParents } = await import("../sources/drive.js");
+  const drive = google.drive({ version: "v3", auth: googleAuth(["https://www.googleapis.com/auth/drive.readonly"]) });
 
   return {
     name: "google",
     async listChildren(parentIds) {
       const out = [];
-      for (let i = 0; i < parentIds.length; i += IDS_PER_QUERY) {
-        const chunk = parentIds.slice(i, i + IDS_PER_QUERY);
-        const wanted = new Set(chunk);
-        const q = `(${chunk.map((id) => `'${id.replace(/'/g, "\\'")}' in parents`).join(" or ")}) and trashed = false`;
-        let pageToken;
-        do {
-          const { data } = await drive.files.list({
-            q,
-            fields: "nextPageToken, files(id, name, mimeType, parents, webViewLink, shortcutDetails)",
-            pageSize: 1000,
-            pageToken,
-            supportsAllDrives: true,
-            includeItemsFromAllDrives: true,
-            corpora: "allDrives",
-          });
-          for (const f of data.files || []) {
-            const parentId = (f.parents || []).find((p) => wanted.has(p));
-            if (!parentId) continue;
-            // A shortcut to a folder behaves like that folder.
-            const target = f.shortcutDetails;
-            if (target?.targetMimeType === FOLDER) {
-              out.push({ id: target.targetId, name: f.name, mimeType: FOLDER, parentId });
-            } else {
-              out.push({ id: f.id, name: f.name, mimeType: f.mimeType, parentId, webViewLink: f.webViewLink });
-            }
-          }
-          pageToken = data.nextPageToken;
-        } while (pageToken);
-      }
+      await listByParents(drive, parentIds, { fields: "id, name, mimeType, webViewLink, shortcutDetails" }, (f, parentId) => {
+        // A shortcut to a folder behaves like that folder.
+        const target = f.shortcutDetails;
+        if (target?.targetMimeType === FOLDER) {
+          out.push({ id: target.targetId, name: f.name, mimeType: FOLDER, parentId });
+        } else {
+          out.push({ id: f.id, name: f.name, mimeType: f.mimeType, parentId, webViewLink: f.webViewLink });
+        }
+      });
       return out;
     },
   };

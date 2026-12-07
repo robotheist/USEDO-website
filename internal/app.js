@@ -1,9 +1,18 @@
 (() => {
-  let D = window.PORTAL_DATA;
+  // Data from /api/snapshot (see fromSnapshot); null until the first load.
+  // There is no offline copy: without the backend the page says so.
+  let D = null;
+  let loadError = null;
   // Backend API (see backend/README.md). Same origin by default; override with ?api=http://127.0.0.1:3000
   const API = (new URLSearchParams(location.search).get("api") ?? window.PORTAL_API ?? "").replace(/\/$/, "");
-  let LIVE = false; // true once data came from the API — enables status editing
   let writesRequireToken = false;
+  // Links that aren't part of the snapshot.
+  const SOURCES = {
+    root: "https://drive.google.com/drive/folders/1awFZGigqGekfTfcXr-9xR_Akbq0k9wCj",
+    periods: "https://docs.google.com/spreadsheets/d/1my11xA8bGr8ckBxJ6zRrHt55bAfARtjU1ibsv-8aGgI/edit",
+  };
+  // Sidebar icon per block slug; new blocks get "files".
+  const SECTION_ICONS = { admission: "door", finance: "coins", education: "book", operations: "gear", policies: "scale", hr: "users", upbringing: "heart", science: "flask", selfgov: "flag" };
   const app = document.getElementById("app");
   const nav = document.getElementById("sidebar-nav");
   const crumbs = document.getElementById("crumbs");
@@ -32,7 +41,8 @@
   // API status keys → keys used in this file
   const FROM_API = { up_to_date: "ok", outdated: "stale", broken_link: "broken", missing: "missing", under_review: "under_review", not_in_report: "not_in_report" };
   // Status options for the dropdown: [API key, label]
-  const EDITABLE = [["up_to_date", "Оновлений"], ["outdated", "Застарілий"], ["broken_link", "Посилання не працює"], ["missing", "Відсутній"], ["under_review", "На розгляді"]];
+  // Statuses that can be chosen on the site: API key → label (labels from STATUS).
+  const EDITABLE = ["up_to_date", "outdated", "broken_link", "missing", "under_review"].map((k) => [k, STATUS[FROM_API[k]]]);
   const MONTHS = ["січ", "лют", "бер", "квіт", "трав", "черв", "лип", "серп", "вер", "жовт", "лист", "груд"];
   const SOON_DAYS = 90;
 
@@ -55,14 +65,13 @@
     external: '<path d="M14 4h6v6"/><path d="M20 4 10 14"/><path d="M19 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5"/>',
     drive: '<path d="M8 3h8l6 10-4 7H6l-4-7z"/><path d="M8 3l6 10H2"/><path d="m16 3-6 10 4 7"/>',
     info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>',
-    alert: '<path d="M12 3 2 20h20z"/><path d="M12 10v4M12 17h.01"/>',
   };
   const icon = (name, cls = "i") => `<svg viewBox="0 0 24 24" class="${cls}">${ICONS[name] || ""}</svg>`;
 
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
   // ---------- Дати ----------
-  let today = new Date(D.today + "T00:00:00");
+  let today = new Date(new Date().toDateString());
   const daysLeft = (iso) => (iso ? Math.round((new Date(iso + "T00:00:00") - today) / 86400000) : null);
   const fmtDate = (iso) => {
     if (!iso) return "—";
@@ -103,24 +112,16 @@
     const periodic = d.periodic ?? (d.type === "R" || d.type === "M");
     return periodic ? `Періодичний: ${esc(d.period || d.cycle || "період не вказано")}` : "Неперіодичний";
   };
-  // Block status: up to date only if every applicable document is.
-  const blockStatus = (s) => s.status || (docsIn(s.id).filter((d) => d.type !== "N").every((d) => d.status === "ok") ? "up_to_date" : "needs_renewal");
-  // "undetermined": every document in the block has no [Тип] yet.
+  // Block/group status comes from the API; "undetermined": every document in it has no [Тип] yet.
   const BLOCK_BADGE = {
     up_to_date: `<span class="badge soft s-ok"><span class="dot"></span>Актуальний</span>`,
     needs_renewal: `<span class="badge soft s-broken"><span class="dot"></span>Потребує оновлення</span>`,
     undetermined: `<span class="badge soft s-unknown"><span class="dot"></span>Не визначено</span>`,
   };
-  const blockBadge = (s) => BLOCK_BADGE[blockStatus(s)] || BLOCK_BADGE.needs_renewal;
-  // Editable status (live mode) or a plain badge (snapshot mode).
-  // Responsible person: a dropdown of people from the «Відповідальні» tab (live
-  // mode) or plain text, plus the free-text note from the table when it says
-  // more than the name.
+  const blockBadge = (s) => BLOCK_BADGE[s.status] || BLOCK_BADGE.needs_renewal;
+  // Responsible person: a dropdown of people from the «Відповідальні» tab, plus
+  // the free-text note from the table when it says more than the name.
   const ownerControl = (d) => {
-    if (!LIVE) {
-      const note = d.ownerNote ? `<div class="doc-sub owner-note" title="${esc(d.ownerNote)}">${esc(d.ownerNote)}</div>` : "";
-      return (d.owner ? esc(d.owner) : '<span class="muted">—</span>') + note;
-    }
     // Click the note (or "+ примітка") to edit it in place; see startNoteEdit.
     const note = d.ownerNote
       ? `<button type="button" class="doc-sub owner-note note-edit" data-action="edit-note" data-doc="${esc(d.id)}" title="${esc(d.ownerNote)} — натисніть, щоб змінити">${esc(d.ownerNote)}</button>`
@@ -133,7 +134,8 @@
       ${options.map((n) => `<option value="${esc(n)}"${n === d.owner ? " selected" : ""}>${esc(n)}</option>`).join("")}
     </select>${note}`;
   };
-  const statusControl = (d) => !LIVE ? statusBadge(d.status) : `
+  // Status: a dropdown that writes into «Статус».
+  const statusControl = (d) => `
     <select class="status-select ${STATUS_CLS[d.status] || "s-unknown"}" data-doc="${esc(d.id)}" data-expected="${esc(d.statusKey)}" aria-label="Актуальність">
       ${EDITABLE.some(([k]) => k === d.statusKey) ? "" : `<option value="" selected disabled>${STATUS[d.status] || STATUS.unknown}</option>`}
       ${EDITABLE.map(([k, label]) => `<option value="${k}"${k === d.statusKey ? " selected" : ""}>${label}</option>`).join("")}
@@ -208,7 +210,7 @@
         <div>
           <span class="badge badge-lg soft lg-border s-ok">Оновлення публічної інформації</span>
         </div>
-        <a class="btn-primary" href="${D.sources.root}" target="_blank" rel="noopener">${icon("drive")}Відкрити в Google Drive</a>
+        <a class="btn-primary" href="${SOURCES.root}" target="_blank" rel="noopener">${icon("drive")}Відкрити в Google Drive</a>
       </div>
 
       <div class="stats">
@@ -274,7 +276,7 @@
   const filters = { type: "all", q: "", owner: "all" };
 
   function pageSection(id) {
-    const section = id === "all" ? { id: "all", name: "Усі документи", url: D.sources.root } : sectionById(id);
+    const section = id === "all" ? { id: "all", name: "Усі документи", url: SOURCES.root } : sectionById(id);
     if (!section) return pageNotFound();
     const all = docsIn(id);
     const q = filters.q.trim().toLowerCase();
@@ -396,7 +398,7 @@
           <h1 class="page-title">Дедлайни</h1>
           <p class="page-sub">Регулярні документи, які треба оновити найближчим часом · станом на ${fmtDate(D.today)}</p>
         </div>
-        <a class="link-btn" href="${D.sources.periods}" target="_blank" rel="noopener">${icon("external")}Таблиця періодів</a>
+        <a class="link-btn" href="${SOURCES.periods}" target="_blank" rel="noopener">${icon("external")}Таблиця періодів</a>
       </div></div>
 
       <div class="stats">
@@ -439,6 +441,14 @@
 
   let lastRouteKey = "";
   function render() {
+    if (!D) {
+      nav.innerHTML = "";
+      app.innerHTML = loadError
+        ? `<div class="card"><div class="empty"><b>Не вдалося завантажити дані</b>Сервер або таблиці Google зараз недоступні (${esc(loadError)}). <a href="#" data-action="retry" style="color:var(--primary)">Спробувати ще раз</a></div></div>`
+        : `<div class="card"><div class="empty"><b>Завантаження…</b></div></div>`;
+      crumbs.innerHTML = "Документи";
+      return;
+    }
     const route = parseRoute();
     const key = route.name + ":" + (route.id || "");
     if (key !== lastRouteKey) {
@@ -477,6 +487,9 @@
       collapsedGroups.has(k) ? collapsedGroups.delete(k) : collapsedGroups.add(k);
       try { localStorage.setItem("kse-collapsed-groups", JSON.stringify([...collapsedGroups])); } catch (err) {}
       render();
+    } else if (a === "retry") {
+      e.preventDefault();
+      start();
     } else if (a === "filter-type") {
       filters.type = el.dataset.type;
       render();
@@ -561,17 +574,14 @@
   // ---------- Живі дані з бекенду ----------
   const localISO = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
-  // Converts /api/snapshot into the PORTAL_DATA shape used by this file.
+  // Converts /api/snapshot into the shape used by this file.
   function fromSnapshot(snap) {
-    const oldSections = window.PORTAL_DATA.sections;
     const sections = snap.sections.map((s) => ({
       id: s.slug,
       name: s.name,
-      icon: oldSections.find((o) => o.id === s.slug)?.icon || "files",
-      folder: s.id,
+      icon: SECTION_ICONS[s.slug] || "files",
       url: s.url,
       status: s.status,
-      counts: s.counts,
       groups: s.groups || [],
     }));
     const documents = snap.sections.flatMap((s) => s.documents.map((d) => ({
@@ -593,7 +603,7 @@
       due: d.nextUpdate?.due || null,
       dueLabel: d.nextUpdate?.label || null,
     })));
-    return { today: localISO(new Date()), sections, documents, people: snap.people || [], sources: window.PORTAL_DATA.sources, version: snap.version };
+    return { today: localISO(new Date()), sections, documents, people: snap.people || [], version: snap.version };
   }
 
   async function loadLive() {
@@ -601,7 +611,7 @@
     if (!res.ok) throw new Error(`API ${res.status}`);
     D = fromSnapshot(await res.json());
     today = new Date(D.today + "T00:00:00");
-    LIVE = true;
+    loadError = null;
   }
 
   function toast(msg, kind = "error") {
@@ -623,7 +633,7 @@
     return t;
   }
 
-  // Saves a dropdown's value into the table. field: "status" | "owner".
+  // Saves a value into the table. field: "status" | "owner" | "note".
   const FIELD_TEXT = {
     status: { saved: "Статус збережено в таблиці «Звіт по документах»", conflict: "Статус уже змінили в таблиці — показано актуальне значення." },
     owner: { saved: "Відповідального збережено в таблиці «Звіт по документах»", conflict: "Відповідального вже змінили в таблиці — показано актуальне значення." },
@@ -679,9 +689,15 @@
   }
 
   window.addEventListener("hashchange", render);
-  loadLive()
-    .then(() => fetch(`${API}/api/health`).then((r) => r.json()).then((h) => { writesRequireToken = !!h.writesRequireToken; }).catch(() => {}))
-    .then(subscribe)
-    .catch((err) => console.info(`[KSE] бекенд недоступний (${err.message}) — показано знімок з data.js`))
-    .finally(render);
+  let subscribed = false;
+  function start() {
+    loadError = null;
+    render();
+    loadLive()
+      .then(() => fetch(`${API}/api/health`).then((r) => r.json()).then((h) => { writesRequireToken = !!h.writesRequireToken; }).catch(() => {}))
+      .then(() => { if (!subscribed) { subscribed = true; subscribe(); } })
+      .catch((err) => { loadError = err.message; console.error(`[KSE] бекенд недоступний: ${err.message}`); })
+      .finally(render);
+  }
+  start();
 })();

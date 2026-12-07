@@ -1,4 +1,4 @@
-// Entry point of the PUBLIC site: `npm run start:public`.
+// Entry point of the PUBLIC site: `npm start` (or `SITE=public` in the container).
 // Reads the «Документи» tree from Drive (read-only) and serves the public frontend.
 // Does not load the internal tracker (statuses, owners, editing) at all.
 

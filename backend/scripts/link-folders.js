@@ -12,38 +12,31 @@
 import { config } from "../src/config.js";
 import { buildMatcher, columnLetter, folderUrl, readTable } from "../src/parse.js";
 import { buildModel } from "../src/model.js";
-import { readFolderTree } from "../src/tree.js";
+import { readRaw } from "../src/store.js";
 import { createGoogleSource } from "../src/sources/google.js";
 
 const write = process.argv.includes("--write");
 const { report } = config;
 const source = createGoogleSource();
 
-const read = () => Promise.all([
-  readFolderTree(source, config.documentsFolderId, config.maxFolderDepth),
-  source.getValues(report.spreadsheetId, report.sheet),
-  source.getValues(config.periods.spreadsheetId, config.periods.sheet),
-  source.getValues(config.deadlines.spreadsheetId, config.deadlines.sheet),
-]);
-
-let [tree, values, periods, deadlines] = await read();
-let table = readTable(values, report.columns);
+let raw = await readRaw(source, config);
+let table = readTable(raw.report, report.columns);
 
 if (table.idx.folder < 0) {
   const a1 = `${columnLetter(table.width)}1`;
   console.log(`Column «${report.columns.folder}» is missing → ${write ? "adding" : "would add"} it at ${a1}`);
   if (write) {
-    await source.updateValue(report.spreadsheetId, report.sheet, a1, report.columns.folder);
-    [tree, values, periods, deadlines] = await read();
-    table = readTable(values, report.columns);
+    await source.updateValues(report.spreadsheetId, report.sheet, [{ a1, value: report.columns.folder }]);
+    raw = await readRaw(source, config);
+    table = readTable(raw.report, report.columns);
   }
 }
 
-const model = buildModel({ tree, report: values, periods, deadlines, people: [] }, config);
+const model = buildModel(raw, config);
 const docs = model.sections.flatMap((s) => s.documents.map((d) => ({ ...d, block: s.name })));
 const col = table.idx.folder >= 0 ? columnLetter(table.idx.folder) : columnLetter(table.width);
 
-const cellAt = (rowNumber) => String(values[rowNumber - 1]?.[table.idx.folder >= 0 ? table.idx.folder : table.width] ?? "").trim();
+const cellAt = (rowNumber) => String(raw.report[rowNumber - 1]?.[table.idx.folder >= 0 ? table.idx.folder : table.width] ?? "").trim();
 const cells = docs
   .filter((d) => d.relevance.reportRow && d.relevance.matchedBy !== "folder")
   .filter((d) => {

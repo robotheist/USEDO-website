@@ -1,14 +1,13 @@
 import express from "express";
-import { fileURLToPath } from "node:url";
 import { timingSafeEqual } from "node:crypto";
 import { STATUSES, UPDATE_TYPES } from "./parse.js";
 import { HttpError } from "./store.js";
 import { BLOCK_STATUSES } from "./model.js";
+import { cors, serveFiles } from "./http.js";
 
 // The tracker UI lives in internal/ (the repo root holds the experimental public site).
-const FRONTEND_ROOT = fileURLToPath(new URL("../../internal/", import.meta.url));
-// Only these files are served — never backend/, keys, .git, etc.
-const FRONTEND_FILES = ["index.html", "app.js", "data.js", "styles.css", "kse-logo.svg"];
+const FRONTEND_ROOT = new URL("../../internal/", import.meta.url);
+const FRONTEND_FILES = ["index.html", "app.js", "styles.css", "kse-logo.svg"];
 
 const summary = ({ documents, ...section }) => section;
 
@@ -18,17 +17,7 @@ export function createApp(store, cfg) {
   app.use(express.json({ limit: "10kb" }));
 
   // CORS for the frontend dev server (e.g. python -m http.server 5180).
-  app.use("/api", (req, res, next) => {
-    const origin = req.headers.origin;
-    if (origin && (cfg.corsOrigins.includes("*") || cfg.corsOrigins.includes(origin))) {
-      res.set("Access-Control-Allow-Origin", origin);
-      res.set("Vary", "Origin");
-      res.set("Access-Control-Allow-Methods", "GET, PATCH, POST, OPTIONS");
-      res.set("Access-Control-Allow-Headers", "Content-Type, Authorization");
-    }
-    if (req.method === "OPTIONS") return res.sendStatus(204);
-    next();
-  });
+  app.use("/api", cors(cfg.corsOrigins, { methods: "GET, PATCH, POST, OPTIONS", headers: "Content-Type, Authorization" }));
 
   const requireAdmin = (req, res, next) => {
     if (!cfg.adminToken) return next();
@@ -52,7 +41,8 @@ export function createApp(store, cfg) {
     });
   });
 
-  // Vocabularies, so the frontend never hard-codes sheet labels.
+  // Vocabularies (sheet labels, update types, block statuses) for API clients.
+  // The tracker UI keeps its own copy of the labels.
   app.get("/api/meta", (req, res) => {
     res.json({ statuses: STATUSES, updateTypes: Object.values(UPDATE_TYPES), blockStatuses: BLOCK_STATUSES });
   });
@@ -132,13 +122,7 @@ export function createApp(store, cfg) {
 
   app.use("/api", (req, res) => res.status(404).json({ error: "Not found" }));
 
-  if (cfg.serveFrontend) {
-    // no-cache: the public site may have run on the same port, and the browser
-    // must not reuse its app.js / styles.css.
-    const send = (f) => (req, res) => res.set("Cache-Control", "no-cache").sendFile(f, { root: FRONTEND_ROOT });
-    app.get("/", send("index.html"));
-    for (const f of FRONTEND_FILES) app.get(`/${f}`, send(f));
-  }
+  if (cfg.serveFrontend) serveFiles(app, FRONTEND_ROOT, FRONTEND_FILES);
 
   // eslint-disable-next-line no-unused-vars
   app.use((err, req, res, next) => {

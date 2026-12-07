@@ -2,85 +2,58 @@
 // (so edits made directly in the spreadsheet show up on the site), and writes
 // status and owner changes made on the site back into «Звіт по документах».
 
-import { EventEmitter } from "node:events";
 import { createHash } from "node:crypto";
+import { Refreshing } from "./cache.js";
 import { assignReportRows, buildModel } from "./model.js";
-import { columnLetter, folderUrl, normalizeName, readTable, resolveStatus, statusFromLabel } from "./parse.js";
+import { columnLetter, folderUrl, normalizeName, readTable, resolveStatus, squash, statusFromLabel } from "./parse.js";
 import { readFolderTree } from "./tree.js";
 
-export const NOTE_MAX = 500;
+const NOTE_MAX = 500;
+
+// Everything the model is built from: the folder tree and the four sheets.
+// Shared by the server and scripts/link-folders.js.
+export async function readRaw(source, cfg) {
+  const [tree, report, periods, deadlines, people] = await Promise.all([
+    readFolderTree(source, cfg.documentsFolderId, cfg.maxFolderDepth),
+    source.getValues(cfg.report.spreadsheetId, cfg.report.sheet),
+    source.getValues(cfg.periods.spreadsheetId, cfg.periods.sheet),
+    source.getValues(cfg.deadlines.spreadsheetId, cfg.deadlines.sheet),
+    // Optional tab: without it the site just has no names to choose from.
+    source.getValues(cfg.people.spreadsheetId, cfg.people.sheet).catch(() => []),
+  ]);
+  return { tree, report, periods, deadlines, people };
+}
 
 export class HttpError extends Error {
   constructor(status, message, extra) { super(message); this.status = status; this.extra = extra; }
 }
 
-export class Store extends EventEmitter {
+// refresh() / get() (shared in-flight read, re-read when older than the poll
+// interval, last good snapshot on failure) come from Refreshing.
+export class Store extends Refreshing {
   constructor(source, cfg, { now = () => new Date() } = {}) {
-    super();
+    super({ maxAgeMs: cfg.pollIntervalMs, now });
     this.source = source;
     this.cfg = cfg;
-    this.now = now;
-    this.snapshot = null;
     this.version = 0;
     this.hash = "";
-    this.lastError = null;
-    this._inflight = null;
     this._writeChain = Promise.resolve();
     this._timer = null;
   }
 
-  async _fetchRaw() {
-    const { cfg, source } = this;
-    const [tree, report, periods, deadlines, people] = await Promise.all([
-      readFolderTree(source, cfg.documentsFolderId, cfg.maxFolderDepth),
-      source.getValues(cfg.report.spreadsheetId, cfg.report.sheet),
-      source.getValues(cfg.periods.spreadsheetId, cfg.periods.sheet),
-      source.getValues(cfg.deadlines.spreadsheetId, cfg.deadlines.sheet),
-      // Optional tab: without it the site just has no names to choose from.
-      source.getValues(cfg.people.spreadsheetId, cfg.people.sheet).catch(() => []),
-    ]);
-    return { tree, report, periods, deadlines, people };
-  }
+  get snapshot() { return this.value; }
 
-  // Re-reads everything. Concurrent callers share one in-flight refresh.
-  refresh() {
-    if (!this._inflight) {
-      this._inflight = (async () => {
-        try {
-          const raw = await this._fetchRaw();
-          const model = buildModel(raw, this.cfg, this.now());
-          const hash = createHash("sha1").update(JSON.stringify(model)).digest("hex");
-          this.lastError = null;
-          this._refreshedAt = this.now().getTime();
-          if (hash !== this.hash) {
-            this.hash = hash;
-            this.version++;
-            this.snapshot = { version: this.version, updatedAt: this.now().toISOString(), source: this.source.name, ...model };
-            this.emit("change", { version: this.version });
-          }
-          return this.snapshot;
-        } catch (err) {
-          this.lastError = { message: err.message, at: this.now().toISOString() };
-          throw err;
-        } finally {
-          this._inflight = null;
-        }
-      })();
-    }
-    return this._inflight;
-  }
-
-  // Returns the snapshot, re-reading first if it is older than the poll
-  // interval. The timer alone isn't enough on hosts that pause idle instances
-  // (Cloud Run): after a quiet spell the first request would get stale data.
-  // If that re-read fails, the last good snapshot is served.
-  async get() {
-    if (!this.snapshot) return this.refresh();
-    const maxAge = this.cfg.pollIntervalMs;
-    if (maxAge && this.now().getTime() - (this._refreshedAt || 0) > maxAge) {
-      try { return await this.refresh(); } catch { return this.snapshot; }
-    }
-    return this.snapshot;
+  // Re-reads everything; bumps the version and emits "change" only when the
+  // model actually changed.
+  async _read() {
+    const model = buildModel(await readRaw(this.source, this.cfg), this.cfg, this.now());
+    const hash = createHash("sha1").update(JSON.stringify(model)).digest("hex");
+    if (hash === this.hash) return this.value;
+    this.hash = hash;
+    this.version++;
+    this.value = { version: this.version, updatedAt: this.now().toISOString(), source: this.source.name, ...model };
+    this.emit("change", { version: this.version });
+    return this.value;
   }
 
   start() {
@@ -89,11 +62,6 @@ export class Store extends EventEmitter {
       this.refresh().catch((err) => console.error(`[store] refresh failed: ${err.message}`));
     }, this.cfg.pollIntervalMs);
     this._timer.unref?.();
-  }
-
-  stop() {
-    clearInterval(this._timer);
-    this._timer = null;
   }
 
   findDocument(snapshot, id) {
@@ -127,13 +95,13 @@ export class Store extends EventEmitter {
   setOwner(documentId, ownerInput, { expected } = {}) {
     return this._writeCell(documentId, "owner", (snap) => {
       if (typeof ownerInput !== "string") throw new HttpError(400, "owner must be a string");
-      const owner = ownerInput.replace(/\s+/g, " ").trim();
+      const owner = squash(ownerInput);
       if (!owner) return "";
       const match = snap.people.find((p) => normalizeName(p) === normalizeName(owner));
       if (!match) throw new HttpError(400, `"${owner}" is not in the «${this.cfg.people.sheet}» tab; add the person there first`);
       return match;
     }, {
-      current: (row) => (row ? row.get("owner").replace(/\s+/g, " ").trim() : ""),
+      current: (row) => (row ? squash(row.get("owner")) : ""),
       conflict: (current) => expected !== undefined && expected !== null && normalizeName(expected) !== normalizeName(current),
       what: "responsible person",
     });
@@ -143,15 +111,14 @@ export class Store extends EventEmitter {
   // repeated spaces are collapsed; "" clears it; at most NOTE_MAX characters.
   // `expected` (optional, the note text the client started editing from) → 409 on mismatch.
   setNote(documentId, noteInput, { expected } = {}) {
-    const clean = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
     return this._writeCell(documentId, "ownerNote", () => {
       if (typeof noteInput !== "string") throw new HttpError(400, "note must be a string");
-      const note = clean(noteInput);
+      const note = squash(noteInput);
       if (note.length > NOTE_MAX) throw new HttpError(400, `The note is longer than ${NOTE_MAX} characters`);
       return note;
     }, {
-      current: (row) => (row ? clean(row.get("ownerNote")) : ""),
-      conflict: (current) => expected !== undefined && expected !== null && clean(expected) !== current,
+      current: (row) => (row ? squash(row.get("ownerNote")) : ""),
+      conflict: (current) => expected !== undefined && expected !== null && squash(expected) !== current,
       what: "note",
     });
   }

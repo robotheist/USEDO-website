@@ -5,6 +5,9 @@
 // Normalizes a document name so the same document matches across Drive folder
 // names and the spreadsheets, which differ in apostrophes, quotes, line breaks
 // and stray whitespace.
+// Collapses runs of whitespace (incl. line breaks) and trims.
+export const squash = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
+
 export function normalizeName(s) {
   return String(s ?? "")
     .toLowerCase()
@@ -61,7 +64,7 @@ export const UPDATE_TYPES = {
   not_applicable: { key: "not_applicable", label: "Не застосовується", code: "N" },
 };
 
-export function updateTypeFromLabel(label) {
+function updateTypeFromLabel(label) {
   const n = normalizeName(label);
   if (!n) return null;
   if (n.startsWith("регуляр")) return UPDATE_TYPES.regular;
@@ -113,7 +116,7 @@ export function resolveStatus(input) {
 
 // "—", "-", "" → null; otherwise the period with line breaks collapsed.
 export function cleanPeriod(text) {
-  const t = String(text ?? "").replace(/\s+/g, " ").trim();
+  const t = squash(text);
   return !t || /^[-–—]+$/.test(t) ? null : t;
 }
 
@@ -137,7 +140,7 @@ function monthIndex(word) {
 // "2027-03-31", "До 1 вересня 2027" → "2027-09-01". Returns null when the text
 // has no concrete date ("Для кожної ОП своя дата…").
 export function parseDueDate(text) {
-  const s = String(text ?? "").toLowerCase().replace(/\s+/g, " ").trim();
+  const s = squash(text).toLowerCase();
   if (!s) return null;
   const yearMatch = s.match(/\b(20\d{2})\b/);
   if (!yearMatch) return null;

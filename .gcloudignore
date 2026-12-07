@@ -9,3 +9,5 @@ backend/test/
 *service-account*.json
 credentials*.json
 .DS_Store
+# Separate service (kse-docs-info), deployed with --source legal
+legal/

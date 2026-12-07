@@ -5,21 +5,25 @@
 //   level 3  documents  (inside a group) or files (inside a document)
 //   level 4  files      (inside a document of a group)
 //
-// Each level is one batched query (`'a' in parents or 'b' in parents …`), so a
-// full refresh costs a handful of API calls no matter how many folders exist.
+// The level-by-level walk is shared with the tracker (../tree.js).
+
+import { folderUrl, parseFolderName, squash } from "../parse.js";
+import { byName, walkTree } from "../tree.js";
 
 export const FOLDER = "application/vnd.google-apps.folder";
-export const MAX_DEPTH = 4;
+const MAX_DEPTH = 4;
 
 // "Бюджет закладу освіти [Регулярний]" → "Бюджет закладу освіти".
-// The update type is internal bookkeeping and is not shown publicly.
-const TYPE_SUFFIX = /\s*\[(Регулярний|Стихійний|Змішаний|Не застосовується)\]\s*$/i;
-export const publicName = (name) => String(name || "").replace(TYPE_SUFFIX, "").replace(/\s+/g, " ").trim();
+// The update type is internal bookkeeping and is not shown publicly; other
+// bracketed text stays.
+export const publicName = (name) => {
+  const parsed = parseFolderName(name || "");
+  return squash(parsed.type ? parsed.name : name);
+};
 
-const byName = (a, b) =>
-  (a.kind === b.kind ? 0 : a.kind === "folder" ? -1 : 1) || a.name.localeCompare(b.name, "uk", { numeric: true });
+// Folders first, then files; each by name.
+const foldersFirst = (a, b) => (a.kind === b.kind ? 0 : a.kind === "folder" ? -1 : 1) || byName(a, b);
 
-const folderUrl = (id) => `https://drive.google.com/drive/folders/${id}`;
 const fileUrl = (id) => `https://drive.google.com/file/d/${id}/view`;
 
 function toNode(f) {
@@ -36,25 +40,14 @@ function toNode(f) {
 
 // source.listChildren(parentIds) → [{ id, name, mimeType, parentId, webViewLink? }]
 export async function readTree(source, rootId, { maxDepth = MAX_DEPTH } = {}) {
-  const root = { id: rootId, children: [] };
-  let level = [root];
-  for (let depth = 1; depth <= maxDepth && level.length; depth++) {
-    const byId = new Map(level.map((n) => [n.id, n]));
-    const items = await source.listChildren([...byId.keys()]);
-    const next = [];
-    for (const f of items) {
-      const parent = byId.get(f.parentId);
-      if (!parent) continue;
-      // Only folders at level 1 are sections; loose files there are ignored.
-      if (depth === 1 && f.mimeType !== FOLDER) continue;
-      const node = toNode(f);
-      parent.children.push(node);
-      if (node.kind === "folder") next.push(node);
-    }
-    for (const n of level) n.children.sort(byName);
-    level = next;
-  }
-  return root.children.map(({ id, name, url, children }) => ({ id, name, url, items: children }));
+  const sections = await walkTree(rootId, {
+    maxDepth,
+    list: (ids) => source.listChildren(ids),
+    // Only folders at level 1 are sections; loose files there are ignored.
+    toNode: (f, depth) => (depth === 1 && f.mimeType !== FOLDER ? null : toNode(f)),
+    sort: foldersFirst,
+  });
+  return sections.map(({ id, name, url, children }) => ({ id, name, url, items: children }));
 }
 
 export function countFiles(sections) {

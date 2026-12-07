@@ -355,9 +355,16 @@ test("CORS only for configured origins", async () => {
   assert.equal(no.headers.get("access-control-allow-origin"), null);
 });
 
+test("/api/meta lists the block statuses with labels", async () => {
+  const meta = await (await api("/api/meta")).json();
+  assert.deepEqual(meta.blockStatuses.map((s) => s.label), ["Актуальний", "Потребує оновлення", "Не визначено"]);
+});
+
 test("static: serves the frontend but never backend files", async () => {
   assert.equal((await fetch(`${base}/`)).status, 200);
   assert.equal((await fetch(`${base}/app.js`)).status, 200);
+  // No offline snapshot any more: the tracker only works from the API.
+  assert.equal((await fetch(`${base}/data.js`)).status, 404);
   assert.equal((await fetch(`${base}/backend/package.json`)).status, 404);
   assert.equal((await fetch(`${base}/backend/src/config.js`)).status, 404);
   assert.equal((await fetch(`${base}/.git/config`)).status, 404);
