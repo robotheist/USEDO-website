@@ -390,3 +390,18 @@ tbody tr:hover { background: color-mix(in oklab, var(--base-200) 40%, transparen
   border: 1px solid var(--primary); border-radius: 8px; outline: 0;
   background: var(--base-100); color: var(--ink); font: 13px/18px var(--font-body);
 }
+
+/* Group subheadings in a block's table: a Drive folder of documents (same look as the public site's .file-group-head) */
+.group-row td { padding: 14px 16px 6px calc(16px + var(--depth, 0) * 24px); background: transparent; }
+tbody tr.group-row:hover { background: transparent; }
+.group-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.group-name { display: inline-flex; align-items: center; gap: 8px; font: 600 15px/22px var(--font-display); color: inherit; }
+.group-name .i { width: 18px; height: 18px; color: #0b3aa6; }
+[data-theme="dark"] .group-name .i { color: var(--primary); }
+.group-name .muted { font: 500 13px var(--font-body); }
+.group-name:hover { color: #0b3aa6; }
+[data-theme="dark"] .group-name:hover { color: var(--primary); }
+@media (max-width: 560px) {
+  table.responsive tr.group-row { padding: 14px 0 4px; }
+  table.responsive tr.group-row td { padding-left: calc(var(--depth, 0) * 16px); }
+}

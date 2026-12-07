@@ -35,6 +35,7 @@
   const SOON_DAYS = 90;
 
   const ICONS = {
+    folder: '<path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
     home: '<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/><path d="M10 20v-5h4v5"/>',
     clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
     files: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h4"/>',
@@ -290,10 +291,10 @@
     const tab = (key, label, n) =>
       `<button class="tab${filters.type === key ? " active" : ""}" data-action="filter-type" data-type="${key}">${label}<span class="n">${n}</span></button>`;
 
-    const rows = shown.map((d) => {
+    const docRow = (d) => {
       const st = d.type === "R" ? deadlineState(d) : null;
       return `<tr>
-        <td class="cell-title"><div class="doc-title">${docLink(d)}</div>${id === "all" ? `<div class="doc-sub">${esc(sectionById(d.section).name)}</div>` : d.cycle ? `<div class="doc-sub">${esc(d.cycle)}</div>` : ""}</td>
+        <td class="cell-title"><div class="doc-title">${docLink(d)}</div>${id === "all" ? `<div class="doc-sub">${esc([sectionById(d.section).name, ...d.groupPath].join(" · "))}</div>` : d.cycle ? `<div class="doc-sub">${esc(d.cycle)}</div>` : ""}</td>
         <td data-label="Тип">${typeBadge(d.type)}<div class="doc-sub">${periodLabel(d)}</div></td>
         <td data-label="Актуальність">${statusControl(d)}</td>
         <td data-label="Відповідальний">${ownerControl(d)}</td>
@@ -303,7 +304,25 @@
         }</td>
         <td><a class="link-btn" href="${d.url}" target="_blank" rel="noopener">${icon("drive")}Drive</a></td>
       </tr>`;
+    };
+    // Documents that sit directly in the block first, then each group (a Drive
+    // folder of documents) under its own heading; nested groups are indented.
+    // A group is shown only if some of its documents pass the filters.
+    const groupRows = (groups, depth) => groups.map((g) => {
+      const inGroup = shown.filter((d) => d.groupId === g.id);
+      const nested = groupRows(g.groups || [], depth + 1);
+      if (!inGroup.length && !nested) return "";
+      const total = shown.filter((d) => g.documentIds.includes(d.id)).length;
+      return `<tr class="group-row"><td colspan="6" style="--depth:${depth}">
+          <div class="group-head">
+            <a class="group-name" href="${esc(g.url)}" target="_blank" rel="noopener" title="Папка групи в Drive">${icon("folder")}${esc(g.name)}<span class="muted">${total}</span></a>
+            ${blockBadge(g)}
+          </div>
+        </td></tr>${inGroup.map(docRow).join("")}${nested}`;
     }).join("");
+    const rows = id === "all"
+      ? shown.map(docRow).join("")
+      : shown.filter((d) => !d.groupId).map(docRow).join("") + groupRows(section.groups || [], 0);
 
     return `
       <div class="card"><div class="card-body page-head">
@@ -539,6 +558,7 @@
       url: s.url,
       status: s.status,
       counts: s.counts,
+      groups: s.groups || [],
     }));
     const documents = snap.sections.flatMap((s) => s.documents.map((d) => ({
       id: d.id,
@@ -546,6 +566,8 @@
       type: d.updateType?.code || "S",
       title: d.name,
       url: d.url,
+      groupId: d.group?.id || null,
+      groupPath: (d.groupPath || []).map((g) => g.name),
       status: FROM_API[d.relevance.status] || "unknown",
       statusKey: d.relevance.status,
       owner: d.relevance.owner,
