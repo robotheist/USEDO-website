@@ -1,28 +1,43 @@
 # Backend — KSE public-information tracker
 
-Node.js API that reads the Drive folder tree and the two spreadsheets, computes statuses, and writes status changes back to the table.
+Node.js API that reads the Drive folder tree and the two spreadsheets, computes statuses, and writes status changes back to the table. It also serves the tracker UI from `internal/`.
+
+> The repo also contains an experimental **public** site (`src/public-server.js` + the frontend in the repo root, see the root README). `npm start` runs that one; the tracker described here is `npm run start:internal`.
 
 | Source | What it gives |
 |---|---|
-| Drive `Документи/` | 9 blocks = subfolders; documents = their subfolders `Назва [Тип]` |
+| Drive `Документи/` | blocks = its subfolders; inside a block, documents and groups (see below) |
 | «Звіт по документах», column **Статус** | relevance status of each document (read **and written**) |
 | … column **Відповідальний** | responsible person (read **and written**); the column **У кого знайти оновлений** is a free-text note (read **and written**) |
+| … column **Папка** | link to the document's Drive folder — how rows are matched to folders (see below) |
 | … tab **Відповідальні** | the list of people offered in the «Відповідальний» dropdown (one name per row; add people here) |
 | «Періоди оновлення документів КШЕ» → «Періоди оновлення» | period (`Щороку`, …) |
 | … → «Регулярні — строки» | next update window → parsed into a due date |
 
-Documents are linked to table rows **by name** (normalised: apostrophes, quotes, line breaks). Columns are found **by header text**, so reordering or inserting columns in the sheets doesn't break anything.
+**Folders inside a block** (any depth):
+
+| Folder | Is |
+|---|---|
+| `Назва [Тип]` (`[Регулярний]`, `[Змішаний]`, `[Стихійний]`, `[Не застосовується]`) | a **document**. Everything inside it (files, subfolders like «Накази…») is its content |
+| no `[Тип]`, has subfolders | a **group** (e.g. «Протидія булінгу», «Ліцензійні умови»); groups can contain groups |
+| no `[Тип]`, no subfolders | a document without a type. With a row in «Звіт по документах» it is tracked normally (the type may come from «Періоди оновлення»); without one it is shown as `tracked: false` and **not counted** in block/group status until it gets a type or a row (editing it on the site adds the row) |
+
+**Rows ↔ folders.** Each document gets one row of «Звіт по документах»: by the **«Папка»** link first; rows without a link by exact (normalised) name; what is left by fuzzy name, only among unclaimed rows and only if unambiguous. Whenever the site writes to a row that was matched by name, it also fills in «Папка», so renaming a folder or a row later doesn't break anything. `npm run link-folders` shows rows that still lack a link and folders without a row (with a hint for the likely row); `-- --write` fills the links it can match (only into empty cells). The «Періоди оновлення» tabs are looked up by the report row's wording, then by the folder name.
+
+Columns are found **by header text**, so reordering or inserting columns in the sheets doesn't break anything.
 
 ## Run
 
 ```bash
 cd backend
 npm install
-npm start            # http://127.0.0.1:3000 — serves the API and the frontend
+npm run start:internal   # http://127.0.0.1:3000 — the tracker: API + UI from internal/
 npm test
+npm run link-folders     # report on the «Папка» links (read-only); add -- --write to fill them
+npm run snapshot-fixtures  # refresh fixtures/ from live data (then fix tests that depend on them)
 ```
 
-With no Google credentials it runs on `fixtures/` (a snapshot of the real data from 16.11.2026; writes stay in memory).
+With no Google credentials it runs on `fixtures/` (a snapshot of the real data from 07.12.2026; writes stay in memory).
 
 ## Live data (no key files)
 
@@ -45,7 +60,7 @@ The backend uses Google's Application Default Credentials, so it needs **no serv
    ```bash
    gcloud auth application-default login --impersonate-service-account=<service-account-email>
    ```
-3. `npm start` — the log should say `loaded 9 blocks, … from "google"`.
+3. `npm run start:internal` — the log should say `loaded 9 blocks, … from "google"`.
 
 **Server — Google Cloud Run.** See [Deploy to Cloud Run](#deploy-to-cloud-run) below.
 
@@ -55,7 +70,7 @@ Live mode is chosen automatically when credentials are found (gcloud login above
 
 ## Deploy to Cloud Run
 
-One container (see `Dockerfile` in the repo root) serves both the API and the frontend. The whole site sits behind Google sign-in (Identity-Aware Proxy) for KSE accounts; `ADMIN_TOKEN` additionally guards editing and lives in Secret Manager. No key files anywhere.
+One container (see `Dockerfile` in the repo root) serves both the API and the tracker UI. The same image can run the public site instead; `SITE` picks which (`internal` is the default, and the deploy command below sets it explicitly). The whole site sits behind Google sign-in (Identity-Aware Proxy) for KSE accounts; `ADMIN_TOKEN` additionally guards editing and lives in Secret Manager. No key files anywhere.
 
 Prerequisites: the one-time setup from [Live data](#live-data-no-key-files), a **billing account linked** to the project (a service this size normally stays within the free tier), and the gcloud CLI. Commands are PowerShell, run from the **repo root**:
 
@@ -89,7 +104,7 @@ Show it to hand to editors: `gcloud secrets versions access latest --secret=kse-
 **2. Deploy** (re-run this to ship updates)
 
 ```powershell
-gcloud run deploy kse-docs --source . --region $REGION --service-account $SA --no-allow-unauthenticated --iap --set-secrets "ADMIN_TOKEN=kse-docs-admin-token:latest" --max-instances 1 --timeout 3600 --quiet
+gcloud run deploy kse-docs --source . --region $REGION --service-account $SA --no-allow-unauthenticated --iap --set-env-vars SITE=internal --set-secrets "ADMIN_TOKEN=kse-docs-admin-token:latest" --max-instances 1 --timeout 3600 --quiet
 ```
 
 - `--max-instances 1`: the snapshot and live-update stream live in memory, so one instance keeps every viewer consistent. It still scales to zero when unused.
@@ -127,6 +142,8 @@ To allow only specific people instead of the whole domain, use `--member="user:n
 | `ADMIN_TOKEN` | — | if set, writes need `Authorization: Bearer …` |
 | `CORS_ORIGINS` | `http://127.0.0.1:5180,http://localhost:5180` | for a separate frontend dev server |
 | `SERVE_FRONTEND` | on | `0` to serve only `/api` |
+| `MAX_FOLDER_DEPTH` | `8` | folder levels read below «Документи» |
+| `SITE` | `internal` | container only: `internal` (tracker) or `public` (experimental public site) |
 
 IDs, sheet names and header texts are in `src/config.js`.
 
@@ -135,7 +152,7 @@ IDs, sheet names and header texts are in `src/config.js`.
 | | |
 |---|---|
 | `GET /api/snapshot` | all blocks with documents (main call) |
-| `GET /api/sections` · `/api/sections/:idOrSlug` | blocks / one block with documents |
+| `GET /api/sections` · `/api/sections/:idOrSlug` | blocks (with their groups) / one block with documents |
 | `GET /api/documents/:id` | one document (`id` = Drive folder ID) |
 | `PATCH /api/documents/:id/status` | body `{"status": "up_to_date", "expected": "outdated"}` → writes the label into «Статус». `expected` is optional; on mismatch → `409` with `current` |
 | `GET /api/events` | Server-Sent Events: `change` `{version}` whenever anything changes |
@@ -144,15 +161,22 @@ IDs, sheet names and header texts are in `src/config.js`.
 | `GET /api/people` | the names from the «Відповідальні» tab (also in `snapshot.people`) |
 | `GET /api/meta` · `/api/health` · `POST /api/refresh` | vocabularies · status · force re-read |
 
-Block: `status` = `up_to_date` if every document except `[Не застосовується]` is up to date, otherwise `needs_renewal`.
+Block (and group): `status` = `undetermined` («Не визначено») if **every** document in it is untyped (no `[Тип]` in the folder name and none in «Періоди оновлення»); otherwise `up_to_date` if every tracked document in it, groups included, except `[Не застосовується]`, is up to date, else `needs_renewal`. `/api/meta` → `blockStatuses` has the labels. `counts`: `total`, `applicable`, `upToDate`, `needsRenewal`, `notApplicable`, `untracked`. `documents` is the flat list of every document in the block; `groups` is the tree:
+```jsonc
+{ "id": "1dS0E…", "name": "Ліцензійні умови", "url": "…", "status": "needs_renewal", "counts": { … },
+  "documentIds": ["10geX…", …],   // every document inside, sub-groups included
+  "groups": [] }                  // sub-groups, same shape
+```
 
 Document:
 ```jsonc
 {
   "id": "1zZeb…", "name": "Бюджет закладу освіти", "url": "https://drive.google.com/drive/folders/1zZeb…",
+  "group": null, "groupPath": [],   // e.g. { "id": "1dS0E…", "name": "Ліцензійні умови" } and the chain of groups from the block down
+  "tracked": true,                  // false: no [Тип] and no report row — shown, not counted
   "updateType": { "key": "regular", "label": "Регулярний", "code": "R" },
   "periodicity": { "periodic": true, "period": "Щороку", "label": "periodic: Щороку" },   // or "non-periodic"
-  "relevance": { "upToDate": false, "status": "outdated", "statusLabel": "Застарілий", "owner": "Берзеніна", "ownerNote": null, "note": "Берзеніна", "reportRow": 41 },
+  "relevance": { "upToDate": false, "status": "outdated", "statusLabel": "Застарілий", "owner": "Берзеніна", "ownerNote": null, "note": "Берзеніна", "reportRow": 41, "reportName": "Бюджет закладу освіти", "matchedBy": "folder" },
   "nextUpdate": { "label": "Січень 2027", "due": "2027-01-31", "daysLeft": 76, "overdue": false, "cycle": "Щороку" }
 }
 ```
@@ -161,4 +185,6 @@ Document:
 `relevance.status`: `up_to_date` · `outdated` · `broken_link` · `missing` · `under_review` · `not_in_report` (no row in the table) · `unknown` (unrecognised text) · `not_set` (empty cell).
 `periodic` is true for `[Регулярний]` and `[Змішаний]`.
 
-`snapshot.warnings` lists data problems: folders without `[Тип]`, documents missing from the table, table rows without a folder, type mismatches between folder name and «Періоди оновлення».
+`relevance.reportName` is the row's own wording (may differ from the folder name); `matchedBy` is `folder` (the «Папка» link), `exact` or `fuzzy` (by name), or `null`.
+
+`snapshot.warnings` lists data problems: `untracked_folder`, `folder_without_type`, `not_in_report`, `report_row_without_folder`, `report_folder_link_invalid` (a «Папка» cell that isn't a link to a document folder), `type_mismatch` (folder name vs «Періоди оновлення»), `periodic_without_period`, `unknown_status`, `owner_not_in_list`.

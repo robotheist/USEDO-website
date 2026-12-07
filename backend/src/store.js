@@ -4,8 +4,9 @@
 
 import { EventEmitter } from "node:events";
 import { createHash } from "node:crypto";
-import { buildModel } from "./model.js";
-import { buildMatcher, columnLetter, normalizeName, readTable, resolveStatus, statusFromLabel } from "./parse.js";
+import { assignReportRows, buildModel } from "./model.js";
+import { columnLetter, folderUrl, normalizeName, readTable, resolveStatus, statusFromLabel } from "./parse.js";
+import { readFolderTree } from "./tree.js";
 
 export const NOTE_MAX = 500;
 
@@ -30,17 +31,15 @@ export class Store extends EventEmitter {
 
   async _fetchRaw() {
     const { cfg, source } = this;
-    const [sections, report, periods, deadlines, people] = await Promise.all([
-      source.listChildFolders(cfg.documentsFolderId),
+    const [tree, report, periods, deadlines, people] = await Promise.all([
+      readFolderTree(source, cfg.documentsFolderId, cfg.maxFolderDepth),
       source.getValues(cfg.report.spreadsheetId, cfg.report.sheet),
       source.getValues(cfg.periods.spreadsheetId, cfg.periods.sheet),
       source.getValues(cfg.deadlines.spreadsheetId, cfg.deadlines.sheet),
       // Optional tab: without it the site just has no names to choose from.
       source.getValues(cfg.people.spreadsheetId, cfg.people.sheet).catch(() => []),
     ]);
-    const folderLists = await Promise.all(sections.map((s) => source.listChildFolders(s.id)));
-    const folders = Object.fromEntries(sections.map((s, i) => [s.id, folderLists[i]]));
-    return { sections, folders, report, periods, deadlines, people };
+    return { tree, report, periods, deadlines, people };
   }
 
   // Re-reads everything. Concurrent callers share one in-flight refresh.
@@ -157,7 +156,8 @@ export class Store extends EventEmitter {
     });
   }
 
-  // Shared write path: validate → find the row in a FRESH read of the sheet
+  // Shared write path: validate → find the row (by «Папка» link, else by name)
+  // in a FRESH read of the sheet
   // (rows may have been inserted, deleted or re-sorted since the last refresh)
   // → conflict check → write one cell, or append a row for a document the
   // table doesn't have yet → re-read so the response reflects the table.
@@ -172,20 +172,25 @@ export class Store extends EventEmitter {
       const values = await this.source.getValues(report.spreadsheetId, report.sheet);
       const table = readTable(values, report.columns);
       if (table.idx[key] < 0) throw new HttpError(500, `Column "${report.columns[key]}" not found in the report sheet`);
-      const hit = buildMatcher(table.rows, (r) => r.get("name"))(doc.name);
+      // Pair rows exactly as the snapshot does, but against the sheet as it is now.
+      const hit = assignReportRows(table, snap.sections.flatMap((s) => s.documents)).get(doc.id);
 
       const now = current(hit && hit.row);
       if (conflict(now)) {
         throw new HttpError(409, `The ${what} was changed in the table in the meantime`, { current: now });
       }
 
+      const link = table.idx.folder >= 0 ? folderUrl(doc.id) : null;
       if (hit) {
-        const a1 = `${columnLetter(table.idx[key])}${hit.row.rowNumber}`;
-        await this.source.updateValue(report.spreadsheetId, report.sheet, a1, value);
+        const cells = [{ a1: `${columnLetter(table.idx[key])}${hit.row.rowNumber}`, value }];
+        // A row found by name gets the folder link, so later renames can't break the match.
+        if (link && hit.how !== "folder") cells.push({ a1: `${columnLetter(table.idx.folder)}${hit.row.rowNumber}`, value: link });
+        await this.source.updateValues(report.spreadsheetId, report.sheet, cells);
       } else {
-        const row = new Array(Math.max(table.width, table.idx.name + 1, table.idx[key] + 1)).fill("");
+        const row = new Array(Math.max(table.width, table.idx.name + 1, table.idx[key] + 1, table.idx.folder + 1)).fill("");
         row[table.idx.name] = doc.name;
         row[table.idx[key]] = value;
+        if (link) row[table.idx.folder] = link;
         await this.source.appendRow(report.spreadsheetId, report.sheet, row);
       }
 

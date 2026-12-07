@@ -12,7 +12,9 @@
     "dev": "node --watch src/public-server.js",
     "start:internal": "node src/server.js",
     "dev:internal": "node --watch src/server.js",
-    "test": "node --test"
+    "test": "node --test",
+    "link-folders": "node scripts/link-folders.js",
+    "snapshot-fixtures": "node scripts/snapshot-fixtures.js"
   },
   "dependencies": {
     "express": "^4.21.2",
